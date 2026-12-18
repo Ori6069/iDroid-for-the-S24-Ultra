@@ -36,9 +36,10 @@ for how it works, what it needs and how to set it up. This fork changes how it b
   shows no activities in it). It can be turned off in Settings.
 - **Stay in iOS.** The app can pin itself, so a stray swipe or notification does not drop you
   out of iOS; an *Exit iOS* icon on iOS's Home Screen stops iOS and returns to Android.
-- **`.ipa` installer in iOS.** The Assistant is put in iOS by itself on the first start, to
-  install unencrypted `.ipa` files from inside iOS. (App Store apps are encrypted and do not
-  run.)
+- **Installing `.ipa` files.** Share an unencrypted `.ipa` to Ultra Fruit, or open it with
+  Ultra Fruit, on Android, and it is installed in iOS. (App Store apps are encrypted and do not
+  run.) iDroid's in-iOS Assistant is not in Ultra Fruit's APKs: it carries iDroid's name and
+  icon, and its source here (renamed) needs a Mac to build.
 - **Faster starts and a 30 fps camera,** and the GPU's shader cache is kept across updates.
 
 Apple accounts, iCloud sign-in and the App Store do not work, as in iDroid: they need an

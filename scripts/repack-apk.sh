@@ -9,6 +9,10 @@
 # APP_ID (with APP_LABEL) makes it an app of its own, installed beside the official one, with its
 # own copy of iOS (scripts/copy-ios.sh). Otherwise it is dev.ultrafruit.panel.
 # ANDROID_NDK (default: the SDK's ndk/29.0.14206865) compiles the native library.
+# The official APK's iOS helper (assets/share, Install.app) is iDroid's, named and drawn as iDroid,
+# and cannot be rebuilt here: it is left out, all but its Android-folder extension, which has no
+# name or picture of its own. KEEP_IDROID_HELPER=1 keeps it, for a build only for yourself: a
+# build with it is not one to pass on (TRADEMARKS.md).
 # VERSION_NAME and VERSION_CODE as for build-apk.sh. Signed with build/debug.keystore: keep it,
 # as only builds with the same key install over one another and keep iOS.
 set -e
@@ -51,12 +55,17 @@ CC="$(tool "$NDK/toolchains/llvm/prebuilt/$(ls "$NDK/toolchains/llvm/prebuilt" |
 import os, sys, zipfile
 official, out, dex, ikernel, panel = sys.argv[1:]
 mine = {'lib/arm64-v8a/libikernel.so': ikernel, 'lib/arm64-v8a/libidroidpanel.so': panel}
+keep_helper = os.environ.get('KEEP_IDROID_HELPER') == '1'
+def wanted(name):
+    if name in mine or not name.startswith(('lib/', 'assets/')): return False
+    return (keep_helper or not name.startswith('assets/share/')
+            or name.startswith('assets/share/Payload/Install.app/PlugIns/Folder.appex/'))
 with zipfile.ZipFile(official) as a, zipfile.ZipFile(out, 'a', zipfile.ZIP_DEFLATED) as b:
     for name in sorted(os.listdir(dex)):
         if name.endswith('.dex'): b.write(os.path.join(dex, name), name)
     for name, path in mine.items(): b.write(path, name)
     for e in a.infolist():
-        if e.filename.startswith(('lib/', 'assets/')) and e.filename not in mine:
+        if wanted(e.filename):
             b.writestr(e, a.read(e), e.compress_type)
 P
 "$BT/zipalign" -f 4 "$O/base.apk" "$O/aligned.apk"
