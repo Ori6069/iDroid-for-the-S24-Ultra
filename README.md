@@ -1,168 +1,69 @@
 <p align="center">
-  <img src="assets/idroid-logo.svg" alt="iDroid" width="96" height="96">
+  <img src="assets/ultrafruit-logo.svg" alt="Ultra Fruit" width="96" height="96">
 </p>
 
-<h1 align="center">iDroid</h1>
+<h1 align="center">Ultra Fruit</h1>
 
 <p align="center">
-  Run unmodified iOS natively on Android, inside an ordinary app.<br>
-  No flashing. No root. No CPU emulation.
-</p>
-
-<p align="center">
-  <a href="https://idroid.run/">Website</a> ·
-  <a href="https://github.com/tiann/iDroid/releases/latest">Download APK</a> ·
-  <a href="https://youtube.com/shorts/Af5EwiU-crM">Demo Video</a> ·
-  <a href="KNOWN-ISSUES.md">Known Issues</a> ·
-  <a href="https://github.com/tiann/iDroid/discussions">Discussions</a>
+  iOS on the Samsung Galaxy S24 Ultra, inside an ordinary app.<br>
+  A fork of <a href="https://github.com/tiann/iDroid">iDroid</a>, tuned for one phone.
 </p>
 
 ---
 
-iDroid runs an unmodified iOS system on Android — up to the Home Screen and apps — natively
-on your phone's arm64 CPU, inside an ordinary app, without root or flashing. There is no CPU
-emulation and no hypervisor: a small program, `ikernel`, stands in for Apple's XNU kernel.
+Ultra Fruit is a fork of [iDroid](https://github.com/tiann/iDroid), which runs an unmodified
+iOS on Android, natively on the phone's processor, without root, flashing or CPU emulation.
+Everything iDroid does, Ultra Fruit does: read [iDroid's README](https://github.com/tiann/iDroid#readme)
+for how it works, what it needs and how to set it up. This fork changes how it behaves on a
+**Galaxy S24 Ultra** (Snapdragon 8 Gen 3, Adreno 750), the only phone it is tested on.
 
-> **Work in progress.** Expect rough edges and missing features. iDroid contains no Apple
-> software: the app downloads the firmware directly from Apple's servers onto your device.
+> **Work in progress, and personal.** Built and tested on one S24 Ultra. Ultra Fruit contains
+> no Apple software: the app downloads the firmware from Apple's servers onto your phone.
 
-## Demo
+## What is different from iDroid
 
-<p align="center">
-  <a href="https://youtube.com/shorts/Af5EwiU-crM">
-    <img src="https://img.youtube.com/vi/Af5EwiU-crM/maxresdefault.jpg" alt="iOS 27.2 running on Android in an ordinary app" width="600">
-  </a>
-</p>
+- **Smooth scrolling on a warm phone.** When the S24 Ultra warms up, Android slows its GPU to
+  about a third of its speed. "Keep cool" (on by default) gives iOS the iPhone 11's screen
+  (828 × 1792), half the pixels: swiping on a warm phone went from about 25 to about 80
+  pictures a second. The frame-rate limit that protects against heat lifts while a finger is
+  on the screen.
+- **Less heat, less waiting.** A lower frame rate while nobody touches the screen and the phone
+  is warm; iOS services that sit idle are ended when memory runs short; the GPU's frame threads
+  start only once Android gives the app all eight cores, so they get the fast ones.
+- **No Home Screen flicker.** With dark or tinted icons, iOS's partial redraws left one screen
+  buffer with an old wallpaper and the Home Screen flickered; iOS now redraws the whole screen.
+- **A Dynamic Island.** A black pill around the camera, drawn by the app (a picture only: iOS
+  shows no activities in it). It can be turned off in Settings.
+- **Stay in iOS.** The app can pin itself, so a stray swipe or notification does not drop you
+  out of iOS; an *Exit iOS* icon on iOS's Home Screen stops iOS and returns to Android.
+- **`.ipa` installer in iOS.** The Assistant is put in iOS by itself on the first start, to
+  install unencrypted `.ipa` files from inside iOS. (App Store apps are encrypted and do not
+  run.)
+- **Faster starts and a 30 fps camera,** and the GPU's shader cache is kept across updates.
 
-<p align="center">
-  <a href="https://youtube.com/shorts/Af5EwiU-crM">Watch on YouTube Shorts: iOS 27.2 running on Android in an ordinary app</a>
-  · Interactive preview at <a href="https://idroid.run/">idroid.run</a>
-</p>
+Apple accounts, iCloud sign-in and the App Store do not work, as in iDroid: they need an
+iPhone's security chip, and this fork does not try to fake one.
 
-## What it can do
+## Building
 
-- **Ordinary app, no flashing or root.** Your Android system and data stay untouched.
-  Switching away keeps iOS running in the background; force-stopping or uninstalling the app
-  shuts it down cleanly.
-- **Native speed.** iOS code runs directly on your phone's CPU with no instruction
-  translation. After initial setup, iOS boots to the Home Screen in under a minute.
-- **Hardware-accelerated graphics (up to 120 FPS).** Metal runs on your phone's GPU via
-  Vulkan at up to your screen's refresh rate. Devices without a supported GPU are not
-  supported; CPU rendering can be chosen there, and is slow.
-- **Full-screen touch, gestures, keys, and sound.** Displays edge-to-edge around camera
-  cutouts, supports iOS edge swipes (Home, Control Center) and Android volume keys, and
-  plays iOS audio through your speaker.
-- **Internet access.** iOS apps share your Android device's outbound network connection,
-  while internal listening services stay confined to loopback.
-- **Install `.ipa` apps.** Share an `.ipa` file to iDroid or open it with *"Install in
-  iOS"* to install unencrypted builds onto the Home Screen. (App Store downloads are
-  encrypted and will not run.) The same installer accepts IPA-format `.tipa` files.
-  For downloads inside iOS, install **iDroid Assistant** in Android settings
-  within iDroid, then share a file from Files to iDroid and confirm in iOS.
-  This does not provide TrollStore privileges.
-- **Browse an Android folder in Files (experimental).** Choose *Shared Android folder*
-  in iDroid settings and grant read access to one folder. In the iOS assistant, tap
-  *Connect or refresh Android folder*, then enable *iDroid* in *Files → Browse → … → Edit*.
-  Update the assistant in iDroid settings after upgrading the bundled provider.
-  Refresh from the assistant after changes. Stopping sharing blocks new reads but
-  does not erase copies already downloaded to iOS.
-
-## How it works
-
-Android phones and iPhones share the arm64 architecture, so iDroid replaces only the kernel:
-
-- **`ikernel` plays XNU.** Every system call iOS makes is intercepted via `seccomp` and
-  answered by `ikernel` (BSD calls, Mach IPC, IOKit, and more).
-- **Real processes.** Each iOS process runs as a Linux process inside the app's sandbox,
-  sharing kernel state through shared memory.
-- **Metal on your GPU.** On supported GPUs, Metal is translated to Vulkan through
-  [reims-vgpu](https://github.com/steelbrain/reims-vgpu) and `metal2vulkan`, with CPU
-  rendering as fallback.
-- **Hardware described, not emulated.** The display, touch, volume keys, speaker, and motion
-  sensors (accelerometer, gyroscope, magnetometer, with device motion and which way up the
-  phone is held, so the screen turns with it) are exposed directly to iOS as its own devices.
-
-For technical details, see [docs/architecture.md](docs/architecture.md) and
-[gpu/README.md](gpu/README.md).
-
-## Requirements
-
-The in-app setup guide checks your device automatically. See
-[KNOWN-ISSUES.md](KNOWN-ISSUES.md) for current device and GPU compatibility.
-
-| Requirement | Details |
-| --- | --- |
-| **Processor** | arm64 with LSE atomics |
-| **Kernel** | Linux 4.19+ without pointer authentication. With it, Linux 5.13+ or a kernel with PAC key control backported (e.g. Android 5.10 GKI). |
-| **Memory** | 6 GB RAM for iOS, 8 GB recommended. Support for 4 GB is experimental. Enable memory expansion if available. |
-| **Free storage** | 50 GB free (less when using a local IPSW file) |
-| **GPU** | Android 11 or later and a supported GPU ([KNOWN-ISSUES.md](KNOWN-ISSUES.md#gpu)). Other devices are not supported: iOS starts there only once you choose CPU rendering, which is slow. |
-| **Firmware** | iOS 27.2.1 for iPhone 14, downloaded from Apple's servers during setup (Apple's software, under Apple's license; complying with that license is up to you) |
-
-## Getting started
-
-1. Download the latest `iDroid-*.apk` from
-   [Releases](https://github.com/tiann/iDroid/releases/latest), install it, and open it.
-   Untested builds of the latest code, made at every change, are the
-   [beta](https://github.com/tiann/iDroid/releases/tag/beta) pre-release; turn on
-   **Settings → Beta builds** to be offered them in the app.
-2. Follow the first-run setup guide:
-   - **Check device:** checks processor, kernel, memory, storage, and GPU.
-   - **Allow processes:** lifts Android's child-process ("phantom process") limit
-     (Developer options on Android 13+, ADB on Android 12) and allows background running.
-   - **Get firmware:** downloads the required firmware (~11 GB, resumable) from Apple's
-     servers, or lets you pick a local IPSW file already on your phone.
-   - **Prepare:** unpacks and prepares the firmware on the phone (about two minutes).
-3. **Boot iOS.** The first boot takes a few minutes at the Apple logo, like setting up a
-   newly restored iPhone. Later boots take under a minute and go straight to the Home Screen
-   (there is no lock screen, and the side button does not lock).
-
-### Running in Docker
-
-You can also run iDroid on an `arm64` Linux host (Linux 5.13+) or an Apple Silicon Mac
-(via OrbStack, Docker Desktop, or Colima) with at least 8 GB of RAM available to Docker
-(on macOS, allocate at least 8 GB to the Docker VM) and ~40 GB free disk:
+The Java app and `ikernel` build on any computer with the Android SDK and NDK. The parts that
+need a Mac, Go or Rust (the GPU host, `fwprep`, the code that runs inside iOS) are taken from an
+official iDroid APK of the same commit:
 
 ```sh
-docker run --rm -it \
-  --platform linux/arm64 \
-  --security-opt seccomp=unconfined \
-  -p 127.0.0.1:8080:8080 \
-  -v idroid-data:/data \
-  ghcr.io/tiann/idroid:latest
+scripts/build.sh                                   # ikernel
+VERSION_CODE=1 VERSION_NAME=0.1 scripts/repack-apk.sh iDroid-beta.apk   # -> build/apk/idroid.apk
 ```
 
-The image contains no Apple firmware: on first start, it downloads the required iOS
-firmware (~11 GB) from Apple's servers into the `idroid-data` volume and prepares the
-rootfs; subsequent runs reuse that volume. Once booted, open http://127.0.0.1:8080 for the
-interactive web viewer. See [Dockerfile](Dockerfile) and
-[docker-compose.yml](docker-compose.yml) to build locally or mount optional guest
-components.
-
-### Troubleshooting & bug reports
-
-Read [KNOWN-ISSUES.md](KNOWN-ISSUES.md) before opening an issue. To share logs for a bug
-report, long-press iDroid's icon → **Settings** → **Share logs** right after the problem
-(before reopening the app, as each boot overwrites the log) and attach the ZIP to a
-[bug report](https://github.com/tiann/iDroid/issues/new/choose).
-
-## Documentation
-
-Want to build iDroid from source, inspect how it works, or contribute?
-
-| Document | Contents |
-| --- | --- |
-| [docs/building.md](docs/building.md) | Building from source, deploying from a computer, and host-side firmware setup |
-| [docs/development.md](docs/development.md) | Running tests, `ikernel` options, remote panel/audio tools, and debugging |
-| [docs/architecture.md](docs/architecture.md) | System internals, Android app details, host links, and repository layout |
-| [gpu/README.md](gpu/README.md) | Hardware rendering, GPU build, tests, and frame-rate benchmarks |
-| [docs/gpu/README.md](docs/gpu/README.md) | GPU engineering notes and driver workarounds |
-| [KNOWN-ISSUES.md](KNOWN-ISSUES.md) | Known issues, device requirements, and GPU support status |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Licensing rules, DCO sign-off, and clean-room policy |
+On a Mac, iDroid's full build works as it does upstream ([docs/building.md](docs/building.md)).
+Keep `build/debug.keystore`: only builds signed with the same key install over one another
+and keep your copy of iOS.
 
 ## Legal
 
-iDroid is an independent project, not affiliated with or endorsed by Apple or Google.
+Ultra Fruit is an independent fork of iDroid. It is not made, tested or endorsed by the iDroid
+project, and is not affiliated with or endorsed by Apple, Google or Samsung. Galaxy and S24
+Ultra are trademarks of Samsung Electronics Co., Ltd.
 iOS and iPhone are trademarks of Apple Inc.; Android is a trademark of Google LLC.
 
 This repository contains no firmware and no code of Apple's. `kernel/gen/` holds names of
@@ -170,25 +71,24 @@ system calls and MIG routines taken from the tables in Apple's open-source XNU;
 `gpu/bundle/compat/` declares a few calls and records as those sources give them, and names
 one class of the firmware's IOGPU framework, for the link.
 
-The Android robot in the app's icon and boot picture is reproduced or modified from work
-created and shared by Google and used according to terms described in the
-[Creative Commons 3.0 Attribution License](https://creativecommons.org/licenses/by/3.0/).
-The apple is the project's own drawing.
+Ultra Fruit's icon and boot picture, a slice of orange, are its own drawing
+(`tools/gen_logo.py`).
 
 ## License
 
-Copyright (C) 2026 the iDroid authors (each commit's author, in the git history).
+Copyright (C) 2026 the iDroid authors and the Ultra Fruit authors (each commit's author, in
+the git history).
 
-iDroid is free software: you can redistribute it and/or modify it under the terms of the
+Ultra Fruit, like iDroid, is free software: you can redistribute it and/or modify it under the terms of the
 GNU General Public License as published by the Free Software Foundation, either version 3
 of the License, or (at your option) any later version ([LICENSE](LICENSE)). It is
 distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
 implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. Each source file
 names its license on its first line (`SPDX-License-Identifier`).
 
-As section 7(e) of the GPL allows, the license grants no rights under trademark law to the
-name "iDroid" or to the project's picture: a changed version takes a name and an icon of its
-own ([TRADEMARKS.md](TRADEMARKS.md)).
+As section 7(e) of the GPL allows, iDroid's license grants no rights under trademark law to
+the name "iDroid" or to its picture ([TRADEMARKS.md](TRADEMARKS.md)), which is why this fork
+has a name, an icon and an Android package (`dev.ultrafruit.panel`) of its own.
 
 Other people's work in the repository and in the app stays under its own license:
 

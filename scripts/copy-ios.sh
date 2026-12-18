@@ -4,7 +4,7 @@
 # Copies an installed iOS, with its apps and data, from one iDroid app on the device to another
 # (scripts/repack-apk.sh with APP_ID), on the device itself. The first is only read. Both have to
 # be debuggable, and iOS shut down in both.
-#   scripts/copy-ios.sh [FROM] TO        (FROM: dev.idroid.panel)
+#   scripts/copy-ios.sh [FROM] TO        (FROM: dev.ultrafruit.panel)
 #   RESUME=1 scripts/copy-ios.sh ...     after a copy whose files are there: sets attributes, checks
 # Needs build/android/tree-manifest (tools/tree-manifest.c, static, for the device): tar keeps
 # neither the extended attributes ikernel keeps iOS's file modes in, nor says whether the copy is whole.
@@ -12,7 +12,7 @@ set -e
 cd "$(dirname "$0")/.."
 export MSYS_NO_PATHCONV=1
 ADB="${ADB:-adb}"
-FROM=dev.idroid.panel
+FROM=dev.ultrafruit.panel
 [ $# -lt 2 ] || { FROM=$1; shift; }
 TO="${1:?the app to copy to}"
 TM=/data/local/tmp/tree-manifest

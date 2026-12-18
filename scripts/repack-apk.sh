@@ -1,13 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Builds the APK on a machine without a Mac, Go or Rust: the Java app, its resources and ikernel
-# (scripts/build.sh) from this tree; the parts those make (the GPU's host, fwprep, iOS's side)
-# from an official APK of the same commit. For changes to app/ and kernel/ only: it carries the
+# Builds the APK on a machine without a Mac, Go or Rust: the Java app, its resources, its native
+# library (app/jni) and ikernel (scripts/build.sh) from this tree; the parts those make (the GPU's
+# host, fwprep, iOS's side) from an official iDroid APK of the same commit. For changes to app/ and kernel/ only: it carries the
 # official build's copy of everything else.
 #   scripts/repack-apk.sh OFFICIAL.apk     -> build/apk/idroid.apk
 # APP_ID (with APP_LABEL) makes it an app of its own, installed beside the official one, with its
-# own copy of iOS (scripts/copy-ios.sh). Otherwise it is dev.idroid.panel.
+# own copy of iOS (scripts/copy-ios.sh). Otherwise it is dev.ultrafruit.panel.
+# ANDROID_NDK (default: the SDK's ndk/29.0.14206865) compiles the native library.
 # VERSION_NAME and VERSION_CODE as for build-apk.sh. Signed with build/debug.keystore: keep it,
 # as only builds with the same key install over one another and keep iOS.
 set -e
@@ -28,12 +29,12 @@ if [ -n "$APP_ID" ]; then
   # Java classes keep theirs.
   SRC="$O/app"
   mkdir -p "$SRC" && cp -R app/src app/res app/AndroidManifest.xml "$SRC/"
-  sed -i -e "s/android:authorities=\"dev\.idroid\.panel\./android:authorities=\"$APP_ID./" \
-    -e "s/android:taskAffinity=\"dev\.idroid\.panel\./android:taskAffinity=\"$APP_ID./" \
-    -e "s/android:label=\"iDroid\"/android:label=\"${APP_LABEL:-iDroid ($APP_ID)}\"/" "$SRC/AndroidManifest.xml"
-  sed -i "s/android:targetPackage=\"dev\.idroid\.panel\"/android:targetPackage=\"$APP_ID\"/" "$SRC/res/xml/shortcuts.xml"
+  sed -i -e "s/android:authorities=\"dev\.ultrafruit\.panel\./android:authorities=\"$APP_ID./" \
+    -e "s/android:taskAffinity=\"dev\.ultrafruit\.panel\./android:taskAffinity=\"$APP_ID./" \
+    -e "s/android:label=\"Ultra Fruit\"/android:label=\"${APP_LABEL:-Ultra Fruit ($APP_ID)}\"/" "$SRC/AndroidManifest.xml"
+  sed -i "s/android:targetPackage=\"dev\.ultrafruit\.panel\"/android:targetPackage=\"$APP_ID\"/" "$SRC/res/xml/shortcuts.xml"
   for f in Gpu IosFiles LogProvider MacDesktop; do
-    sed -i -E "s/(SOCKET|AUTHORITY|PACKAGE_ID) = \"(@?)dev\.idroid\.panel/\1 = \"\2$APP_ID/" "$SRC/src/dev/idroid/panel/$f.java"
+    sed -i -E "s/(SOCKET|AUTHORITY|PACKAGE_ID) = \"(@?)dev\.ultrafruit\.panel/\1 = \"\2$APP_ID/" "$SRC/src/dev/ultrafruit/panel/$f.java"
   done
 fi
 "$BT/aapt2" compile --dir "$SRC/res" -o "$O/res.zip"
@@ -42,15 +43,20 @@ fi
 javac --release 8 -encoding UTF-8 -Xlint:-options -cp "$JAR" -d "$O/classes" $(find "$SRC/src" "$O/gen" -name '*.java')
 find "$O/classes" -name '*.class' > "$O/dex-args.txt"
 "$D8" --lib "$JAR" --min-api 26 --output "$O/dex" "@$O/dex-args.txt"
-"$PY" -I - "$BASE" "$O/base.apk" "$O/dex" build/android/ikernel <<'P'
+# The app's native library names the Java package in its functions: built here, not taken.
+NDK="${ANDROID_NDK:-$SDK/ndk/29.0.14206865}"
+CC="$(tool "$NDK/toolchains/llvm/prebuilt/$(ls "$NDK/toolchains/llvm/prebuilt" | head -1)/bin/aarch64-linux-android29-clang")"
+"$CC" -O2 -Wall -Wextra -shared -fPIC -o "$O/libidroidpanel.so" app/jni/display.c -landroid -lnativewindow -llog -ldl
+"$PY" -I - "$BASE" "$O/base.apk" "$O/dex" build/android/ikernel "$O/libidroidpanel.so" <<'P'
 import os, sys, zipfile
-official, out, dex, ikernel = sys.argv[1:]
+official, out, dex, ikernel, panel = sys.argv[1:]
+mine = {'lib/arm64-v8a/libikernel.so': ikernel, 'lib/arm64-v8a/libidroidpanel.so': panel}
 with zipfile.ZipFile(official) as a, zipfile.ZipFile(out, 'a', zipfile.ZIP_DEFLATED) as b:
     for name in sorted(os.listdir(dex)):
         if name.endswith('.dex'): b.write(os.path.join(dex, name), name)
-    b.write(ikernel, 'lib/arm64-v8a/libikernel.so')
+    for name, path in mine.items(): b.write(path, name)
     for e in a.infolist():
-        if e.filename.startswith(('lib/', 'assets/')) and e.filename != 'lib/arm64-v8a/libikernel.so':
+        if e.filename.startswith(('lib/', 'assets/')) and e.filename not in mine:
             b.writestr(e, a.read(e), e.compress_type)
 P
 "$BT/zipalign" -f 4 "$O/base.apk" "$O/aligned.apk"

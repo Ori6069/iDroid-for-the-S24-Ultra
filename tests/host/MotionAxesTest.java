@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package dev.idroid.panel;
+package dev.ultrafruit.panel;
 
 /**
  * Host JVM unit tests for MotionAxes display-rotation remapping (vectors, quaternions,
