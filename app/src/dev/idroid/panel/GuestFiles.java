@@ -49,11 +49,26 @@ final class GuestFiles {
         if (device == Device.PHONE) MicLink.prepare(c, root.getParentFile());
         copyCached(c, "assets/audio/iDroidAudio.driver/", new File(root, "Library/Audio/Plug-Ins/HAL/iDroidAudio.driver"));
         copyCached(c, "assets/daemons/", new File(root, "usr/libexec"));
-        daemonJobs(c, root);
+        if (device == Device.PHONE) ExitIcon.install(c, root);
+        // `fwprep job` (the daemon lists, the shared cache's patches, the network services) and
+        // the registry with the camera in it write different files: side by side, a boot waits
+        // for the longer of the two, not for both. The camera edits the registry, so it follows.
+        Thread jobs = new Thread(() -> daemonJobs(c, root), "guest-jobs");
+        jobs.start();
         shallowFramebuffer(root);
         timeZone(root, device);
         registry(c, root);
         if (enableCamera) camera(c, root);
+        join(jobs);
+    }
+
+    /** Waits for a step of the boot's that ran beside others. */
+    static void join(Thread step) {
+        try {
+            step.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static void camera(Context c, File root) {

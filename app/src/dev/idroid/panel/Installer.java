@@ -227,6 +227,32 @@ final class Installer {
         });
     }
 
+    /**
+     * Puts iDroid Assistant on iOS's Home Screen the first time iOS is up without it: it is how
+     * an IPA is installed from within iOS, from its own file picker or from a share sheet. Once
+     * only, so that an Assistant the user has removed stays removed.
+     */
+    static void offerHelper(Context context, Device device) {
+        Context c = context.getApplicationContext();
+        android.content.SharedPreferences prefs = c.getSharedPreferences("assistant", Context.MODE_PRIVATE);
+        String key = "offered-" + device.name();
+        if (prefs.getBoolean(key, false)) return;
+        File home = device.home(c);
+        run(home, () -> {
+            try {
+                if (helperInfo(home) == null) {
+                    try (java.util.zip.ZipFile apk = new java.util.zip.ZipFile(c.getApplicationInfo().sourceDir)) {
+                        if (!InstallJobs.bundledHelper(apk)) return;
+                    }
+                    installHelper(c, device);
+                }
+                prefs.edit().putBoolean(key, true).apply();
+            } catch (IOException e) {
+                Log.w(TAG, "Cannot offer assistant", e);
+            }
+        });
+    }
+
     private static File helperInfo(File home) throws IOException {
         File[] containers = new File(home, "root/private/var/containers/Bundle/Application").listFiles();
         if (containers != null) for (File container : containers) {

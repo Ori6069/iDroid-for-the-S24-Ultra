@@ -80,8 +80,23 @@ public final class MainActivity extends Activity {
         MainActivity a = visible == null ? null : visible.get();
         if (a == null) return;
         a.runOnUiThread(() -> {
-            if (!a.isFinishing() && !a.isDestroyed()) a.finishAndRemoveTask();
+            if (!a.isFinishing() && !a.isDestroyed()) a.leave();
         });
+    }
+
+    private final IosLock lock = new IosLock(this);
+
+    /** Closes this window for good: unpinned first, as a pinned one stays. */
+    private void leave() {
+        lock.release();
+        finishAndRemoveTask();
+    }
+
+    /** What opens in a task of its own (Settings, a browser) cannot while this one is pinned. */
+    @Override
+    public void startActivity(android.content.Intent intent, Bundle options) {
+        if ((intent.getFlags() & android.content.Intent.FLAG_ACTIVITY_NEW_TASK) != 0) lock.release();
+        super.startActivity(intent, options);
     }
 
     /** The watch's case around its panel, with the Digital Crown and the side button (WatchCase). */
@@ -187,7 +202,7 @@ public final class MainActivity extends Activity {
         // Restart: it boots again, and the activity is made again for the new system's links.
         end = restart -> {
             if (!restart) {
-                runOnUiThread(this::finishAndRemoveTask);
+                runOnUiThread(this::leave);
                 return;
             }
             if (mac) MacExternalDisplay.setLaunchDisplayId(MacExternalDisplay.activityDisplayId(this));
@@ -231,6 +246,7 @@ public final class MainActivity extends Activity {
         if (device.ios()) {
             homeReady = new HomeReady(this, panel, new GuestShare(this, device.home(this)), () -> {
                 if (orientationLock != null) orientationLock.onHomeReady();
+                Installer.offerHelper(this, device);
             });
         }
         android.widget.FrameLayout root = new android.widget.FrameLayout(this);
@@ -245,6 +261,11 @@ public final class MainActivity extends Activity {
         root.addView(content, new android.widget.FrameLayout.LayoutParams(
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+        if (device == Device.PHONE && IslandView.shown(this)) {
+            root.addView(new IslandView(this), new android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP));
+        }
         performance = new PerformanceOverlay(this, panel);
         android.widget.FrameLayout.LayoutParams overlayParams = new android.widget.FrameLayout.LayoutParams(
                 android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -770,6 +791,7 @@ public final class MainActivity extends Activity {
                 quickActions.show();
             }
             applyImmersiveMode();
+            lock.focused();
         } else {
             returnKey.cancel();
             if (macControls != null) scheduleKeyRelease();
@@ -780,6 +802,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        lock.arrived();
         if (displayManager != null && !mac && !watch) displayManager.registerDisplayListener(displayListener, volumeHandler);
         if (orientationLock != null) orientationLock.start();
         if (panel != null && !mac && !watch) panel.syncRotation();

@@ -99,6 +99,24 @@ bool is_early_shed_appex(const char* path);
 // and the current live early-shed .appex count (accounts for Android ZRAM swap pressure).
 bool should_shed_tier0(long total_kb, long avail_kb, long swap_total_kb, long swap_free_kb,
                        int tier0_appex_count);
+// A process's dirty state, as launchd and libxpc keep it with proc_track_dirty,
+// proc_set_dirty, proc_get_dirty and proc_clear_dirty (proc_info call 8). The bits are the
+// ones proc_get_dirty answers (bsd/sys/proc_info.h's PROC_DIRTY_*).
+enum : uint32_t {
+  kDirtyTracked = 0x1,
+  kDirtyAllowsIdleExit = 0x2,
+  kDirtyIsDirty = 0x4,
+  kDirtyLaunching = 0x8,
+};
+// Each acts on the process `pid`: 0, or a Darwin errno (ESRCH: no such process).
+int dirty_track(int32_t pid, uint32_t flags);
+int dirty_set(int32_t pid, bool dirty);
+int dirty_clear(int32_t pid, uint32_t flags);
+int dirty_get(int32_t pid, uint32_t* out);
+// Whether the idle daemons iOS says may go should go now, given /proc/meminfo's counters.
+bool should_shed_idle(long total_kb, long avail_kb, long swap_total_kb, long swap_free_kb);
+// Whether a process with this dirty state, clean for `clean_ns`, may be ended as idle.
+bool is_idle_exit(uint32_t dirty, int64_t clean_ns, const char* path);
 // Finds children of this process that died without saying so (see proc.cpp). Returns
 // whether it has children that run.
 bool poll_children();

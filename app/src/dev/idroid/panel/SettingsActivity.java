@@ -454,6 +454,16 @@ public final class SettingsActivity extends Activity {
                     (button, checked) -> prefs.edit().putBoolean(MacControls.PREF_TOP_HANDLE, checked).apply());
             ui.footer(input, getString(R.string.settings_mac_touch_external));
         }
+        if (current == Device.PHONE) {
+            android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
+            LinearLayout cool = group(null);
+            ui.switchRow(cool, getString(R.string.keep_cool), getString(R.string.keep_cool_detail),
+                    Gpu.keepCool(this),
+                    (button, checked) -> prefs.edit().putBoolean(HeatGuard.KEEP_COOL, checked).apply());
+            ui.switchRow(cool, getString(R.string.island), getString(R.string.island_detail), IslandView.shown(this),
+                    (button, checked) -> prefs.edit().putBoolean(IslandView.SHOWN, checked).apply());
+            ui.footer(cool, getString(R.string.display_next_boot));
+        }
         Gpu.RefreshMode refresh = Gpu.RefreshMode.current(this);
         LinearLayout rate = group(null);
         ui.row(rate, getString(R.string.settings_refresh), getString(refresh.detail),
@@ -492,6 +502,9 @@ public final class SettingsActivity extends Activity {
             ui.switchRow(guest, getString(R.string.stop_on_remove), getString(R.string.stop_on_remove_detail),
                     prefs.getBoolean(BackgroundService.STOP_ON_REMOVE, false),
                     (button, checked) -> prefs.edit().putBoolean(BackgroundService.STOP_ON_REMOVE, checked).apply());
+            ui.switchRow(guest, getString(R.string.lock_ios), getString(R.string.lock_ios_detail),
+                    prefs.getBoolean(IosLock.ENABLED, IosLock.DEFAULT),
+                    (button, checked) -> prefs.edit().putBoolean(IosLock.ENABLED, checked).apply());
             ui.switchRow(guest, getString(R.string.nav_button), getString(R.string.nav_button_detail),
                     prefs.getBoolean(QuickButton.ENABLED, false),
                     (button, checked) -> prefs.edit().putBoolean(QuickButton.ENABLED, checked).apply());

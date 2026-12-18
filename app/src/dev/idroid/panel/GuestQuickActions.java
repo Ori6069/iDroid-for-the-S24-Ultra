@@ -181,6 +181,14 @@ final class GuestQuickActions {
         button(bottom, R.drawable.nav_switch, R.string.nav_switch,
                 () -> activity.startActivity(new Intent(activity, SettingsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
         bottom.addView(new HoldPower(), cell());
+        button(row(box), R.drawable.nav_exit, R.string.exit_ios, () ->
+                Dialogs.danger(Dialogs.builder(activity)
+                        .setMessage(R.string.exit_ios_detail)
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .setPositiveButton(R.string.exit_ios_action, (d, which) -> {
+                            Context app = activity.getApplicationContext();
+                            new Thread(() -> ExitIcon.exit(app), "exit iOS").start();
+                        }).show()));
         android.widget.ScrollView scroll = new android.widget.ScrollView(activity);
         scroll.addView(box);
         dialog.setContentView(scroll);

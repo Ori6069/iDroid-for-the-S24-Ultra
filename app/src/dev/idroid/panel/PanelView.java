@@ -2106,6 +2106,9 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         if (mac && handleMouseEvent(e, getWidth(), getHeight(), false)) return true;
+        int acted = e.getActionMasked();
+        if (acted == MotionEvent.ACTION_DOWN) BatteryLink.touch(true);
+        else if (acted == MotionEvent.ACTION_UP || acted == MotionEvent.ACTION_CANCEL) BatteryLink.touch(false);
         noteEdge(e);  // before the pose: the edge is this screen's, not the turned panel's
         android.graphics.Matrix back = null;
         if (canPose()) {  // the GPU's layer lies flat, whatever the pose was when it came

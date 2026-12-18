@@ -1088,8 +1088,78 @@ struct DeallocList {
   }
 };
 
+// The large out-of-line buffers of a message about to be sent, copied into the arena before
+// g->lock is taken: the lock is every process's, and a copy of megabytes (a picture, a file's
+// contents) under it stops all of their messages for as long. copyin_msg takes a copy where
+// the descriptor still names what was copied; the sender may have changed its buffer since,
+// and then, as for small ones, the copy is made there. What nobody took is freed at the end.
+class PreparedCopies {
+ public:
+  static constexpr uint32_t kLarge = 16384;  // below it a copy costs less than the bookkeeping
+
+  PreparedCopies() = default;
+  PreparedCopies(const PreparedCopies&) = delete;
+  PreparedCopies& operator=(const PreparedCopies&) = delete;
+  ~PreparedCopies() {
+    for (int i = 0; i < n_; ++i)
+      if (items_[i].data) shm::free(items_[i].data);
+  }
+
+  // `buf`: the whole message, its header first, `size` bytes long.
+  void prepare(const uint8_t* buf, uint32_t size, uint32_t bits) {
+    if (!(bits & 0x80000000u) || size < 28) return;
+    const uint8_t* p = buf + 24;
+    const uint8_t* end = buf + size;
+    uint32_t count;
+    memcpy(&count, p, 4);
+    p += 4;
+    if (count > 1024) return;
+    for (uint32_t i = 0; i < count && n_ < kMax; ++i) {
+      if (end - p < 12) return;
+      const uint8_t type = p[11];
+      const uint32_t step = desc_size(type);
+      if (static_cast<uint64_t>(end - p) < step) return;
+      if (type == 1 || type == 3) {
+        uint64_t addr;
+        uint32_t sz;
+        memcpy(&addr, p, 8);
+        memcpy(&sz, p + 12, 4);
+        if (sz >= kLarge) {
+          auto* data = static_cast<uint8_t*>(shm::alloc_raw(sz));
+          memcpy(data, reinterpret_cast<void*>(addr), sz);
+          items_[n_++] = {i, sz, addr, data};
+        }
+      }
+      p += step;
+    }
+  }
+
+  // The copy made for descriptor `index`, now the caller's; null where there is none of it.
+  uint8_t* take(uint32_t index, uint64_t addr, uint64_t size) {
+    for (int i = 0; i < n_; ++i) {
+      Item& it = items_[i];
+      if (it.data && it.index == index && it.addr == addr && it.size == size) {
+        uint8_t* data = it.data;
+        it.data = nullptr;
+        return data;
+      }
+    }
+    return nullptr;
+  }
+
+ private:
+  struct Item {
+    uint32_t index, size;
+    uint64_t addr;
+    uint8_t* data;
+  };
+  static constexpr int kMax = 8;
+  Item items_[kMax];
+  int n_ = 0;
+};
+
 uint64_t copyin_msg(const uint8_t* buf, uint32_t size, uint32_t bits, uint32_t local, uint32_t id,
-                    Msg** out, DeallocList* deallocs = nullptr) {
+                    Msg** out, DeallocList* deallocs = nullptr, PreparedCopies* prepared = nullptr) {
   Msg* m = shm::make<Msg>();
   m->bits = bits & 0x80000000u;
   m->id = id;
@@ -1147,8 +1217,11 @@ uint64_t copyin_msg(const uint8_t* buf, uint32_t size, uint32_t bits, uint32_t l
         d.copy = p[9];
         d.size = sz;
         if (sz) {
-          d.data = static_cast<uint8_t*>(shm::alloc_raw(sz));
-          memcpy(d.data, reinterpret_cast<void*>(addr), sz);
+          d.data = prepared ? prepared->take(i, addr, sz) : nullptr;
+          if (!d.data) {
+            d.data = static_cast<uint8_t*>(shm::alloc_raw(sz));
+            memcpy(d.data, reinterpret_cast<void*>(addr), sz);
+          }
           if (d.dealloc) {
             if (deallocs) deallocs->add(addr, sz);
             else vm::deallocate(addr, sz);
@@ -2844,6 +2917,8 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
     int32_t kpid = -1;
     uint64_t send_err = MACH_MSG_SUCCESS;
     DeallocList deallocs;
+    PreparedCopies prepared;  // freed after the lock is let go, whatever becomes of the send
+    prepared.prepare(buf, a.send_size, a.bits);
     {
       IpcHold h;
       Entry* re = entry(a.remote);
@@ -2866,7 +2941,7 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
           send_err = MACH_SEND_INVALID_DEST;
         } else {
           Msg* m;
-          send_err = copyin_msg(buf, a.send_size, a.bits, a.local, a.id, &m, &deallocs);
+          send_err = copyin_msg(buf, a.send_size, a.bits, a.local, a.id, &m, &deallocs, &prepared);
           if (!send_err) {
             m->dest_right = right == R_RECEIVE ? R_SEND : right;
             if (right == R_SEND) m->dest_send_port = dest_id;

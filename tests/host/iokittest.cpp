@@ -61,6 +61,7 @@ static bool g_test_mac = false;
 
 namespace identity {
 unsigned display_scale() { return 2; }
+unsigned display_subtype() { return 0; }
 bool mac() { return g_test_mac; }
 const Identity& get() {
   static Identity i;
@@ -113,6 +114,7 @@ static struct {
 
 namespace hostlink {
 int g_refresh_hz = 60;
+uint32_t picture_limit() { return 0; }
 static InputSink deliver_input;
 void start() {}
 void set_input_sink(InputSink sink) { deliver_input = sink; }

@@ -32,6 +32,11 @@ public final class PhoneDisplayTest {
         if (!new PhoneDisplay(406, 2).spec().equals("812x1756@2")) throw new AssertionError();
         if (!new PhoneDisplay(406, 3, false, 1220, 2712).spec().equals("1218x2706@3"))
             throw new AssertionError("406 pt on a tall phone");
+        PhoneDisplay light = new PhoneDisplay(PhoneDisplay.LIGHT, 2, false, 1440, 3120);
+        if (!light.spec().equals("828x1792@2")) throw new AssertionError(light.spec());
+        if (!light.effective(java.util.Arrays.asList("--phone-display", light.spec())).spec().equals(light.spec()))
+            throw new AssertionError("light override");
+        if (new PhoneDisplay(PhoneDisplay.LIGHT, 3).points != 390) throw new AssertionError("the light screen is 2x only");
         checkNativeRim();
         PhoneDisplay stock = new PhoneDisplay(390, 3);
         if (stock.effective(java.util.Collections.emptyList()) != null) throw new AssertionError();

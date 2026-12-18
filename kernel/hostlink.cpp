@@ -34,6 +34,7 @@
 #include "battery.h"
 #include "sensors.h"
 #include "log.h"
+#include "pace.h"
 #include "panel_reader.h"
 #include "pidfd.h"
 #include "shm.h"
@@ -500,6 +501,8 @@ void* listen_main(void*) {
 
 constexpr uint32_t kBatteryMagic = 0x54424449;   // 'IDBT'
 constexpr uint32_t kLocationMagic = 0x434c4449;  // 'IDLC' (kernel/sensors.h)
+constexpr uint32_t kHeatMagic = 0x54484449;      // 'IDHT' (kernel/pace.h)
+std::atomic<uint32_t>* g_picture_limit = nullptr;  // in the arena, made before the first fork
 std::mutex g_battery_fds_lock;
 int g_battery_listener = -1;
 int g_battery_client = -1;
@@ -554,6 +557,7 @@ void* battery_main(void*) {
         if (need == 4) {
           if (magic == kBatteryMagic) need += sizeof(battery::Report);
           else if (magic == kLocationMagic) need += sizeof(sensors::Report);
+          else if (magic == kHeatMagic) need += sizeof(uint32_t);
           else break;
           continue;
         }
@@ -563,6 +567,11 @@ void* battery_main(void*) {
           battery::Report reading;
           memcpy(&reading, record + 4, sizeof reading);
           if (valid_battery_report(reading)) battery::report(reading);
+        } else if (magic == kHeatMagic) {
+          uint32_t hz;
+          memcpy(&hz, record + 4, sizeof hz);
+          if (pace::valid(hz) && g_picture_limit->exchange(hz, std::memory_order_relaxed) != hz)
+            logf("ikernel: pictures a second limited to %u (0: no limit)", hz);
         } else {
           sensors::Report report;
           memcpy(&report, record + 4, sizeof report);
@@ -1147,6 +1156,7 @@ bool serve_battery(const char* path) {
   pthread_attr_init(&attr);
   pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
   g_battery_listener = fd;
+  if (!g_picture_limit) g_picture_limit = shm::make<std::atomic<uint32_t>>();
   int err = create_host_thread(&t, &attr, battery_main, nullptr);
   pthread_attr_destroy(&attr);
   if (err != 0) {
@@ -1157,6 +1167,10 @@ bool serve_battery(const char* path) {
     return false;
   }
   return true;
+}
+
+uint32_t picture_limit() {
+  return g_picture_limit ? g_picture_limit->load(std::memory_order_relaxed) : 0;
 }
 
 void battery_before_fork() { g_battery_fds_lock.lock(); }

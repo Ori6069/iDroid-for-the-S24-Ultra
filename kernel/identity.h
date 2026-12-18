@@ -25,6 +25,10 @@ struct Identity {
 bool configure_display(const char* spec);
 unsigned display_scale();
 
+// The device tree's artwork-device-subtype for that display, by which iOS chooses its layouts and
+// pictures: the screen's height in pixels; 0: the firmware's own.
+unsigned display_subtype();
+
 // Read once a process, from the root set at start.
 const Identity& get();
 // Whether the root is a phone's (the firmware iDroid was made for), a watch's, or a Mac's.

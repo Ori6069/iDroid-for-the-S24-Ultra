@@ -78,6 +78,13 @@ final class WifiLink {
         return new File(Kernel.home(c), "wifi.sock");
     }
 
+    private static final LinkRetry retry = new LinkRetry();
+
+    /** ikernel has just been started: connect without the idle wait (LinkRetry). */
+    static void booting() {
+        retry.booting(android.os.SystemClock.elapsedRealtime());
+    }
+
     static synchronized void start(Context c) {
         if (instance == null) instance = new WifiLink(c.getApplicationContext());
         instance.begin();
@@ -566,7 +573,7 @@ final class WifiLink {
             } catch (IOException e) {
                 lost(s, gen);
                 try {
-                    Thread.sleep(1000);
+                    retry.pause(android.os.SystemClock.elapsedRealtime());
                 } catch (InterruptedException x) {
                     return;
                 }

@@ -25,6 +25,7 @@
 #include <set>
 #include <new>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -37,6 +38,7 @@
 #include "lock.h"
 #include "log.h"
 #include "object_list.h"
+#include "pace.h"
 #include "path.h"
 #include "proc.h"
 #include "scaler.h"
@@ -1036,6 +1038,15 @@ void load() {
           v.s[0] = static_cast<char>(identity::display_scale());
     }
   }
+  if (const uint32_t subtype = identity::display_subtype()) {
+    for (auto& n : g_nodes) {
+      if (!n.props.get("artwork-device-subtype")) continue;
+      Value v;
+      v.t = Value::kData;
+      v.s.assign(reinterpret_cast<const char*>(&subtype), sizeof subtype);
+      set_prop(n.props, "artwork-device-subtype", std::move(v));
+    }
+  }
   sync_display_timing();
   configure_platform();
   size_disk();
@@ -1755,6 +1766,7 @@ void* show_swaps(void*) {
   setpriority(PRIO_PROCESS, 0, -8);
   std::vector<SwapEvent> shown;  // the signals of the swap on the glass
   bool settle = false;
+  uint64_t last_ns = 0;  // when the swap before went to the display (kernel/pace.h)
   for (;;) {
     Swap swap;
     {
@@ -1780,6 +1792,16 @@ void* show_swaps(void*) {
       if (g_front_on_host.exchange(false)) gpu::present_surface(0);
       continue;
     }
+    // This device is hot: the picture waits its turn, and the compositor, whose surfaces come
+    // back as later, draws less often. Only for swaps it waits on: with no events to hold it
+    // back it would give swaps as fast as before, and they would pile up here.
+    if (const uint32_t limit = swap.signals.empty() ? 0 : hostlink::picture_limit()) {
+      const uint64_t now = frames_now_ns();
+      const uint32_t panel = hostlink::g_refresh_hz > 0 ? static_cast<uint32_t>(hostlink::g_refresh_hz) : 0;
+      const uint64_t at = pace::next(last_ns, now, limit, panel);
+      if (at > now) std::this_thread::sleep_for(std::chrono::nanoseconds(at - now));
+    }
+    last_ns = frames_now_ns();
     const bool trace_frames = log_on(Log::kFrames);
     const uint64_t taken_ms = trace_frames ? frames_now_ms() : 0;
     const bool composed = Composer::composes(swap);

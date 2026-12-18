@@ -164,10 +164,14 @@ final class Gpu {
                         && new File(bundleDst, "Contents/MacOS/reims-graphics").exists();
                 if (!hasMacBundle) return Collections.emptyList();
             }
-            invalidateStaleCache(c, dir, host, bundleDst);
+            invalidateStaleCache(c, dir, bundleAsset);
             // Inspect the previous boot's log before clearing it (preferTurnip).
             List<Attempt> order = attempts(c, home, device);
             log.delete();
+            long asked = android.os.SystemClock.elapsedRealtime();
+            boolean all = CpuSet.awaitAll();
+            Log.i(TAG, "the GPU's host starts with " + (all ? "every CPU" : "some of the CPUs") + " after "
+                    + (android.os.SystemClock.elapsedRealtime() - asked) + " ms");
             for (Attempt a : order) {
                 // The frames go to this app's window through the relay the package carries for a
                 // host of another user (the development boot's): for this one it only connects.
@@ -506,12 +510,13 @@ final class Gpu {
     private static boolean listens(Process p, File log, long from, String socket)
             throws InterruptedException {
         String ready = "gpu-host: listening on " + socket + "\n";
-        for (int i = 0; i < 150; i++) {
+        final long until = android.os.SystemClock.uptimeMillis() + 15000;
+        while (android.os.SystemClock.uptimeMillis() < until) {
             // Its line first, then whether it runs: a host that ends after the line is no.
             boolean said = says(log, from, ready);
             if (!p.isAlive()) return false;
             if (said) return true;
-            Thread.sleep(100);
+            Thread.sleep(20);
         }
         return false;
     }
@@ -573,6 +578,13 @@ final class Gpu {
         Collections.addAll(o, "--system-env", "RB_DISABLE_GPU=1",
                 "--system-env", "CA_DISABLE_COMPUTE_BLUR=1",
                 "--system-env", "CA_DISABLE_BACKDROP_COMPUTE=1");
+        if (Device.current(c) == Device.PHONE) {
+            // iOS redraws only the part of a screen buffer that changed. On an Adreno 750 one
+            // buffer kept the old wallpaper outside that part: with dark icons, which dim the
+            // wallpaper, the Home Screen flickered each time the Clock icon's hand moved and the
+            // other buffer came up. The whole screen is drawn for each picture instead.
+            Collections.addAll(o, "--system-env", "CA_DISABLE_DIRTY_REGIONS=1");
+        }
         // iOS draws as often as this screen refreshes, up to the rate the system allows.
         // The fastest advertised mode can be above that (a 165 Hz mode on a panel capped
         // at 120 Hz): asking for it makes SurfaceFlinger repeat and drop frames unevenly.
@@ -587,7 +599,7 @@ final class Gpu {
         // paces its frames at the limit and PanelView asks the panel for its reported rate.
         // Keep 60 Hz on small-floor GPUs (e.g. 2-core Mali-G57) so high-refresh panels do not saturate them.
         float allowed = allowedRate(c, small);
-        int limit = RefreshMode.current(c).hz;
+        int limit = bootLimit(c);
         if (limit > 0 && allowed > limit) allowed = limit;
         if (allowed >= 10) Collections.addAll(o, "--refresh", String.valueOf(Math.round(allowed)));
         return o;
@@ -630,12 +642,22 @@ final class Gpu {
         }
     }
 
+    /** The most Settings lets iOS draw a second in the next boot; 0: no limit. Heat lowers it while iOS runs (HeatGuard). */
+    static int bootLimit(Context c) {
+        return RefreshMode.current(c).hz;
+    }
+
+    static boolean keepCool(Context c) {
+        return Device.current(c) == Device.PHONE && c.getSharedPreferences("panel", Context.MODE_PRIVATE)
+                .getBoolean(HeatGuard.KEEP_COOL, HeatGuard.KEEP_COOL_DEFAULT);
+    }
+
     /**
      * ikernel's --refresh for a boot that draws on the CPU, where options() is not used: the
      * limit where it is under what the screen allows, otherwise 0, nothing to pass.
      */
     static int limitedRate(Context c) {
-        int limit = RefreshMode.current(c).hz;
+        int limit = bootLimit(c);
         return limit > 0 && allowedRate(c, false) > limit ? limit : 0;
     }
 
@@ -672,18 +694,13 @@ final class Gpu {
         return allowed;
     }
 
-    /** Clear compiled pipeline/shader caches when the APK, GPU binaries, or OS fingerprint changes. */
-    private static void invalidateStaleCache(Context c, File dir, File host, File bundleDst) {
-        File bundleBin = new File(bundleDst, "reims-graphics");
-        if (!bundleBin.exists()) bundleBin = new File(bundleDst, "Contents/MacOS/reims-graphics");
-        File apk = new File(c.getApplicationInfo().sourceDir);
-        String fp = apk.length() + ":" + apk.lastModified()
-                + "|" + host.length() + ":" + host.lastModified()
-                + "|" + bundleBin.length() + ":" + bundleBin.lastModified()
-                + "|" + Build.FINGERPRINT;
+    /** Clears the compiled pipelines and shaders when what they are made by changes (GpuCacheKey), or Android. */
+    private static void invalidateStaleCache(Context c, File dir, String bundleAsset) throws IOException {
+        String fp = GpuCacheKey.of(new File(c.getApplicationInfo().sourceDir), bundleAsset, Build.FINGERPRINT);
         File marker = new File(dir, ".cache-version");
         List<String> prev = Kernel.lines(marker);
         if (!prev.isEmpty() && fp.equals(prev.get(0).trim())) return;
+        Log.i(TAG, "the GPU's kept work is of other libraries: it is made again");
         File cacheDir = new File(dir, ".cache");
         deleteTree(new File(cacheDir, "reims-vgpu-rt"));
         deleteTree(new File(cacheDir, "mesa"));

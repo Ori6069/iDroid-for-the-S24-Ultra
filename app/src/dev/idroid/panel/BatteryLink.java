@@ -29,7 +29,7 @@ import java.nio.ByteOrder;
  */
 final class BatteryLink {
     private static final int MAGIC = 0x54424449;  // 'IDBT'
-    private static BatteryLink instance;
+    private static volatile BatteryLink instance;
 
     private final Context app;
     private final Object lock = new Object();
@@ -50,6 +50,13 @@ final class BatteryLink {
 
     private static File socketPath(Context c, Device device) {
         return new File(device.home(c), "battery.sock");
+    }
+
+    private static final LinkRetry retry = new LinkRetry();
+
+    /** ikernel has just been started: connect without the idle wait (LinkRetry). */
+    static void booting() {
+        retry.booting(android.os.SystemClock.elapsedRealtime());
     }
 
     static synchronized void start(Context c) {
@@ -96,7 +103,45 @@ final class BatteryLink {
         // receiver.
         Intent now = app.registerReceiver(null, filter);
         if (now != null) publish(now);
+        if (Build.VERSION.SDK_INT >= 29) watchHeat();
         new Thread(this::run, "battery-link").start();
+    }
+
+    /** Android's thermal status, as a limit on iOS's pictures a second (HeatGuard), while it runs. */
+    @android.annotation.TargetApi(29)
+    private void watchHeat() {
+        android.os.PowerManager power = app.getSystemService(android.os.PowerManager.class);
+        // Adding the listener calls it with the status as it is now.
+        if (power != null)
+            power.addThermalStatusListener(Runnable::run, status -> {
+                synchronized (heat) {
+                    thermal = status;
+                    put(HeatGuard.record(HeatGuard.limit(status, touched)));
+                }
+            });
+    }
+
+    private final Object heat = new Object();
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable untouched = () -> touched(false);
+    private int thermal;
+    private boolean touched;
+
+    private void touched(boolean on) {
+        synchronized (heat) {
+            if (touched == on) return;
+            touched = on;
+            put(HeatGuard.record(HeatGuard.limit(thermal, on)));
+        }
+    }
+
+    /** The screen's touches (on the main thread): whether any finger is still down after this one. */
+    static void touch(boolean down) {
+        BatteryLink link = instance;
+        if (link == null) return;
+        link.touched(true);
+        link.main.removeCallbacks(link.untouched);
+        if (!down) link.main.postDelayed(link.untouched, HeatGuard.TOUCH_MS);
     }
 
     /**
@@ -209,7 +254,7 @@ final class BatteryLink {
             } catch (IOException e) {
                 lost(s);
                 try {
-                    Thread.sleep(1000);
+                    retry.pause(android.os.SystemClock.elapsedRealtime());
                 } catch (InterruptedException x) {
                     return;
                 }

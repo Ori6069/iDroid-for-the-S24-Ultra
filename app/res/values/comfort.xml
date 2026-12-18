@@ -1,0 +1,14 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="lock_ios">Lock to iOS</string>
+    <string name="lock_ios_detail">Pins iDroid while iOS is on the screen, so a swipe for Home or notifications does not leave it. Android asks you to confirm each time.</string>
+    <string name="keep_cool">Keep cool</string>
+    <string name="keep_cool_detail">Gives iOS the iPhone 11\'s screen, 828 × 1792, with half the pixels to draw: faster scrolling, less heat and a slightly softer picture. Replaces the interface size and rendering quality you chose.</string>
+    <string name="island">Dynamic Island</string>
+    <string name="island_detail">Draws the black pill of newer iPhones around this device\'s camera. It is a picture only: iOS does not show calls or timers in it.</string>
+    <string name="exit_ios">Exit iOS</string>
+    <string name="exit_ios_detail">iOS and all of its services shut down, and you return to Android. Your apps and data stay.</string>
+    <string name="exit_ios_action">Shut down iOS</string>
+    <string name="exit_ios_busy">An install is still running. Try again when it is done.</string>
+    <string name="exit_ios_bye">Shutting down…</string>
+</resources>

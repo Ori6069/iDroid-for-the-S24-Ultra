@@ -615,8 +615,21 @@ Sys proc_info(Ctx&, const uint64_t* a) {
       if (error) return Sys::fail(error);
       return Sys::ok(SIGKILL);
     }
+    case 8: {  // PROC_INFO_CALL_DIRTYCONTROL: libproc's proc_track_dirty and its kin
+      if (proc::host_pid_of(pid) <= 0) return Sys::fail(d::ESRCH_);
+      if (!can_signal(pid, caller)) return Sys::fail(d::EPERM_);
+      uint32_t state = 0;
+      int error;
+      switch (flavor) {
+        case 1: error = proc::dirty_track(pid, static_cast<uint32_t>(a[3])); break;
+        case 2: error = proc::dirty_set(pid, a[3] != 0); break;
+        case 3: error = proc::dirty_get(pid, &state); break;  // the flags are the call's result
+        case 4: error = proc::dirty_clear(pid, static_cast<uint32_t>(a[3])); break;
+        default: error = d::EINVAL_;
+      }
+      return error ? Sys::fail(error) : Sys::ok(state);
+    }
     case 5:   // SETCONTROL
-    case 8:   // DIRTYCONTROL
     case 0xe: // UDATA_INFO
       return Sys::ok();
     case 0xf:  // PROC_INFO_CALL_SET_DYLD_IMAGES (XNU bsd/kern/proc_info.c)

@@ -83,6 +83,8 @@
 //   known), f32 horizontal accuracy (m), f32 vertical accuracy, f32 speed (m/s),
 //   f32 course (degrees; each of the last three < 0: not known), i64 when Android made
 //   the fix (ns of CLOCK_BOOTTIME, Location.getElapsedRealtimeNanos).
+// And 8-byte limits on how often the panel shows a new picture (kernel/pace.h), as this
+// device warms and cools: u32 'IDHT', u32 pictures a second (0: no limit).
 // An ikernel that does not know a record's magic ends the connection; the app connects again.
 //
 // The camera LED torch uses a second Unix socket in the Android app's private directory
@@ -131,6 +133,8 @@ void set_input_sink(InputSink sink);
 // gauge has its first reading before the processes that read it start. Readings go to
 // kernel/battery.h.
 bool serve_battery(const char* path);
+// The limit the host last gave on pictures a second, in every process (0: none).
+uint32_t picture_limit();
 void battery_before_fork();
 void battery_after_fork(bool child);
 

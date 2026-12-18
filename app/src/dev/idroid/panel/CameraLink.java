@@ -98,6 +98,9 @@ final class CameraLink implements Closeable {
     /** The name the guest's ultrawide lens has in the capabilities and the D27 profile. */
     static final String ULTRA_WIDE = "Back Ultra Wide Camera";
     private int copyRotation;
+    private Ages ages;
+    /** CONTROL_AE_TARGET_FPS_RANGE for the preview, or null for the template's. */
+    private android.util.Range<Integer> pace;
 
     CameraLink(Activity activity) throws IOException {
         this.activity = activity;
@@ -470,8 +473,53 @@ final class CameraLink implements Closeable {
             builder.set(CaptureRequest.SCALER_ROTATE_AND_CROP, cameraRotation);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && zoomRatio != null)
             builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomRatio);
+        if (template == CameraDevice.TEMPLATE_PREVIEW && pace != null)
+            builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, pace);
         builder.addTarget(target);
         return builder.build();
+    }
+
+    /** How old the preview's pictures are where they pass. Both camera threads write it, the totals are only a log line. */
+    private static final class Ages {
+        private final boolean known;
+        private final long[] sum = new long[3];
+        private final int[] n = new int[3];
+        private long first, last, copying;
+        int late, replaced;
+
+        /** `known`: Camera2 stamps its pictures with elapsedRealtimeNanos(). */
+        Ages(boolean known) { this.known = known; }
+
+        synchronized void at(int where, long stamp) {
+            long now = android.os.SystemClock.elapsedRealtimeNanos();
+            if (known) sum[where] += now - stamp;
+            n[where]++;
+            if (where == 0) {
+                if (first == 0) first = now;
+                last = now;
+            }
+        }
+
+        synchronized void copied(long ns) { copying += ns; }
+
+        @Override public synchronized String toString() {
+            StringBuilder s = new StringBuilder("preview: ").append(n[0]).append(" pictures, ");
+            s.append(n[0] > 1 && last > first ? Math.round((n[0] - 1) * 1e10 / (last - first)) / 10.0 : 0).append(" a second, ");
+            s.append(n[2]).append(" to iOS, ").append(late).append(" left out, ").append(replaced).append(" replaced");
+            String[] names = {"from Camera2", "copied", "with iOS"};
+            for (int i = 0; known && i < 3; i++)
+                if (n[i] > 0) s.append(i == 0 ? "; age " : ", ").append(sum[i] / n[i] / 100000 / 10.0).append(" ms ").append(names[i]);
+            return s.append("; a copy ").append(n[1] > 0 ? copying / n[1] / 100000 / 10.0 : 0).append(" ms").toString();
+        }
+    }
+
+    private static android.util.Range<Integer> pace(CameraCharacteristics info) {
+        android.util.Range<Integer>[] ranges = info.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+        if (ranges == null) return null;
+        int[][] plain = new int[ranges.length][];
+        for (int i = 0; i < ranges.length; i++) plain[i] = new int[]{ranges[i].getLower(), ranges[i].getUpper()};
+        int chosen = CameraPace.choose(plain);
+        return chosen < 0 ? null : ranges[chosen];
     }
 
     private void startPreview(Client client, Size[] sizes, CameraCharacteristics info) {
@@ -481,6 +529,9 @@ final class CameraLink implements Closeable {
             Size still = client.sentStill != null ? client.sentStill : stillSize(activity, info, sizes);
             Size preview = client.sentPreview != null ? client.sentPreview : previewSize(activity, sizes);
             if (preview == null) preview = still;
+            Integer clock = info.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE);
+            ages = new Ages(clock != null && clock == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME);
+            pace = pace(info);
             reader = makeReader(client, out, preview, 0);
             if (!still.equals(preview))
                 stillReader = makeReader(client, out, still, 1);
@@ -520,7 +571,7 @@ final class CameraLink implements Closeable {
                     }
                     Log.i("iDroidCamera", "Camera2 " + camera.getId() + " preview " + reader.getWidth() + "x" +
                           reader.getHeight() + " still " + still.getWidth() + "x" + still.getHeight() + " copy rotation " + copyRotation
-                          + (zoomRatio == null ? "" : " zoom " + zoomRatio));
+                          + (zoomRatio == null ? "" : " zoom " + zoomRatio) + (pace == null ? "" : " pace " + pace));
                     configured.setRepeatingRequest(preview, null, handler);
                 } catch (CameraAccessException | IllegalStateException e) { lose(); }
                 catch (IOException e) { disconnect(client.socket); }
@@ -547,25 +598,34 @@ final class CameraLink implements Closeable {
     private ImageReader makeReader(Client client, OutputStream out, Size size, int tag) {
         int width = size.getWidth(), height = size.getHeight(), rotation = copyRotation;
         int payload = 1 + Long.BYTES;
-        byte[] frame = new byte[payload + width * height * 3 / 2];
+        // The preview has two: one on its way to the guest, and the newest after it, which goes as
+        // soon as the first has gone. Without it the guest waited for a picture not yet taken.
+        byte[][] frames = new byte[tag == 1 ? 1 : 2][payload + width * height * 3 / 2];
         CameraYuv yuv = new CameraYuv(width, height, rotation);
-        frame[0] = (byte) tag;
-        ByteBuffer header = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN);
         // Still capture serializes one frame in flight (sending && tag == 1 returns), so
         // 2 buffers suffice for the still reader while preview keeps 3 for smooth draining.
         int maxImages = tag == 1 ? 2 : 3;
+        Ages ages = this.ages;
         ImageReader images = ImageReader.newInstance(width, height, ImageFormat.YUV_420_888, maxImages);
         images.setOnImageAvailableListener(new ImageReader.OnImageAvailableListener() {
-            private boolean sending;
+            private byte[] sending, waiting;
 
             @Override public void onImageAvailable(ImageReader source) {
                 if (current != client || (source != reader && source != stillReader)) return;
-                if (sending && tag == 1) return;
+                if (sending != null && tag == 1) return;
                 try (Image image = tag == 1 ? source.acquireNextImage() : source.acquireLatestImage()) {
                     // Always drain preview buffers, even while the guest is busy consuming the last frame.
-                    if (image == null || sending) return;
+                    if (image == null) return;
+                    long stamp = image.getTimestamp();
+                    if (tag == 0) ages.at(0, stamp);
+                    // One that waits as the answer to the shutter is not given up for a newer one.
+                    if (waiting != null && waiting[0] == 1) { ages.late++; return; }
+                    if (waiting != null) ages.replaced++;
                     retries = errors = 0;
-                    header.putLong(1, image.getTimestamp());
+                    byte[] frame = sending == frames[0] ? frames[1] : frames[0];
+                    frame[0] = (byte) tag;
+                    ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN).putLong(1, stamp);
+                    long began = System.nanoTime();
                     Image.Plane[] planes = image.getPlanes();
                     Image.Plane y = planes[0], u = planes[1], v = planes[2];
                     yuv.copy(frame, payload,
@@ -573,20 +633,32 @@ final class CameraLink implements Closeable {
                             u.getBuffer(), u.getRowStride(), u.getPixelStride(),
                             v.getBuffer(), v.getRowStride(), v.getPixelStride());
                     if (tag == 0) {
-                        frame[0] = 0;
+                        ages.copied(System.nanoTime() - began);
+                        ages.at(1, stamp);
                         if (client.pendingPreviewShots > 0) {
                             frame[0] = 1;
                             client.pendingPreviewShots--;
                         }
                     }
+                    waiting = frame;
                 }
-                sending = true;
+                if (sending == null) send(source);
+            }
+
+            /** Camera handler only: gives the sender the picture that waits. */
+            private void send(ImageReader source) {
+                byte[] frame = waiting;
+                sending = frame;
+                waiting = null;
                 sender.post(() -> {
-                    try { out.write(frame); }
-                    catch (IOException e) { disconnect(client.socket); }
+                    try {
+                        out.write(frame);
+                        if (tag == 0) ages.at(2, ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN).getLong(1));
+                    } catch (IOException e) { disconnect(client.socket); }
                     handler.post(() -> {
-                        sending = false;
-                        if (tag == 1) onImageAvailable(source);
+                        sending = null;
+                        if (waiting != null) send(source);
+                        else if (tag == 1) onImageAvailable(source);
                     });
                 });
             }
@@ -628,6 +700,7 @@ final class CameraLink implements Closeable {
     private void releaseCamera() {
         generation++;
         activeClient = null;
+        if (ages != null) { Log.i("iDroidCamera", ages.toString()); ages = null; }
         if (session != null) { session.close(); session = null; }
         if (camera != null) { camera.close(); camera = null; }
         if (reader != null) { reader.close(); reader = null; }

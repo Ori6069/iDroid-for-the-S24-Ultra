@@ -18,6 +18,7 @@ namespace {
 Identity g_id;
 bool g_loaded = false;
 unsigned g_scale = 3;
+unsigned g_subtype = 0;
 
 void set(char* dst, size_t cap, const char* v) { snprintf(dst, cap, "%s", v); }
 
@@ -67,11 +68,19 @@ const Identity& get() {
 
 unsigned display_scale() { return g_scale; }
 
+unsigned display_subtype() { return g_subtype; }
+
 bool configure_display(const char* spec) {
   if (!phone()) return false;
   // PhoneDisplay rounds to even points from the stock aspect through 21:9.
   unsigned w, h, scale;
   if (sscanf(spec, "%4ux%4u@%1u", &w, &h, &scale) != 3) return false;
+  // The iPhone 11's screen, whole: iOS has its layouts at 2x for that shape alone.
+  if (!strcmp(spec, "828x1792@2")) {
+    g_id.panel_width = w, g_id.panel_height = h, g_id.panel_ppi = 326;
+    g_scale = 2, g_subtype = 1792;
+    return true;
+  }
   for (unsigned points : {320u, 346u, 390u, 406u, 460u, 520u}) {
     if ((scale == 2 || scale == 3) && w == points * scale && h % (2 * scale) == 0 &&
         h >= 2 * ((points * 422 + 195) / 390) * scale && h <= 2 * ((points * 7 + 3) / 6) * scale) {

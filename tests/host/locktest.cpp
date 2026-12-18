@@ -354,6 +354,44 @@ int main() {
     failures++;
   }
 
+  // Idle daemons go early under swap pressure; nothing else does.
+  constexpr uint32_t kIdle = proc::kDirtyTracked | proc::kDirtyAllowsIdleExit;
+  constexpr int64_t kMinute = 60000000000LL;
+  const struct {
+    uint32_t dirty;
+    int64_t clean_ns;
+    const char* path;
+    bool want;
+  } idle_cases[] = {
+      {kIdle, kMinute, "/usr/libexec/homed", true},
+      {kIdle, kMinute / 3, "/usr/libexec/homed", false},  // clean for too short a time
+      {kIdle | proc::kDirtyIsDirty, kMinute, "/usr/libexec/homed", false},
+      {kIdle | proc::kDirtyLaunching, kMinute, "/usr/libexec/homed", false},
+      {proc::kDirtyTracked, kMinute, "/usr/libexec/homed", false},  // never said it may go
+      {0, kMinute, "/usr/libexec/homed", false},
+      {kIdle, kMinute, "/usr/libexec/runningboardd", false},
+      {kIdle, kMinute, "/usr/libexec/locationd", false},
+      {kIdle, kMinute, "/usr/libexec/mobiletimerd", false},  // an alarm has to ring
+      {kIdle, kMinute, "/usr/libexec/idroid-location", false},
+      {kIdle, kMinute, "/Applications/MobileSafari.app/MobileSafari", false},
+      {kIdle, kMinute, "/Applications/A.app/PlugIns/Share.appex/Share", false},
+      {kIdle, kMinute, nullptr, false},
+  };
+  for (const auto& t : idle_cases) {
+    if (proc::is_idle_exit(t.dirty, t.clean_ns, t.path) == t.want) continue;
+    printf("is_idle_exit(%#x, %lld, %s): FAILED (expected %d)\n", t.dirty, (long long)t.clean_ns,
+           t.path ? t.path : "null", t.want);
+    failures++;
+  }
+  if (!proc::should_shed_idle(11350580, 3238488, 12582908, 8823524) ||  // a Galaxy S24 Ultra, swapping
+      !proc::should_shed_idle(16000000, 1600000, 0, 0) ||
+      proc::should_shed_idle(16000000, 5600000, 16000000, 8000000) ||  // 35% free: no pressure
+      proc::should_shed_idle(16000000, 3520000, 16000000, 12000001) ||  // little in swap
+      proc::should_shed_idle(16000000, 3520000, 0, 0) || proc::should_shed_idle(0, 0, 0, 0)) {
+    printf("should_shed_idle: FAILED\n");
+    failures++;
+  }
+
   // 7. shm::quiesce_others() drains active sibling shm::Lock holders (including nested
   //    locks and arena allocations) before _exit(), without stalling on a sibling blocked
   //    on a lock held by another process, and shm::reset_after_fork() clears it in a child.

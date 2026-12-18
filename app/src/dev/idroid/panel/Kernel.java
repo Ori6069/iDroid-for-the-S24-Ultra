@@ -87,6 +87,7 @@ final class Kernel {
         ExitReport.finish();
         NetworkLink.start(c, home(c));
         AndroidFolder.start(c, Device.current(c));
+        if (Device.current(c) == Device.PHONE) ExitIcon.serve(c);
         if (panelAnswers(c)) {
             Device current = Device.current(c);
             if (current == Device.MAC) activeMacPanelSpec = savedMacPanelSpec(c);
@@ -138,16 +139,23 @@ final class Kernel {
         // Read once so a change during startup takes effect on the next boot.
         boolean camera = device != Device.PHONE || !safe && c.getSharedPreferences("panel", Context.MODE_PRIVATE)
                 .getBoolean(CameraLink.ENABLED, true);
+        // Android's languages, region, clock format: preferences nothing else here writes, so
+        // set beside the steps below.
+        Thread locales = new Thread(() -> Locales.apply(c, new File(home, "root")), "guest-locales");
+        if (device.ios()) locales.start();
         GuestFiles.install(c, new File(home, "root"), camera);
+        if (device.ios()) GuestFiles.join(locales);
         syncAppliedSerial(home, bootSerial);
         // Hardware rendering, where the GPU's host starts.
         PhoneDisplay display = null;
         String macPanelSpec = null;
         if (device == Device.PHONE) {
             android.content.SharedPreferences prefs = c.getSharedPreferences(PhoneDisplay.PREFS, Context.MODE_PRIVATE);
-            int quality = prefs.getInt(PhoneDisplay.SCALE, 3);
+            boolean cool = Gpu.keepCool(c);
+            int quality = cool ? HeatGuard.COOL_SCALE : prefs.getInt(PhoneDisplay.SCALE, 3);
+            int points = cool ? PhoneDisplay.LIGHT : prefs.getInt(PhoneDisplay.WIDTH, 390);
             try {
-                display = Device.phoneDisplay(c, prefs.getInt(PhoneDisplay.WIDTH, 390), quality).effective(extra);
+                display = Device.phoneDisplay(c, points, quality).effective(extra);
             } catch (IllegalArgumentException e) {
                 return launchFailed(c, boot, "Invalid phone display option", e);
             }
@@ -213,7 +221,6 @@ final class Kernel {
         int beforeExtra = cmd.size();
         cmd.addAll(extra);
         boolean requestsGpu = BootStats.requestsGpu(cmd);
-        if (device.ios()) Locales.apply(c, new File(home, "root"));  // Android's languages, region, clock format
         if (program.isEmpty()) cmd.add("/sbin/launchd"); else cmd.addAll(program);
         File ended = new File(home, "ikernel.reboot");
         ended.delete();  // what an earlier system said as it ended
@@ -229,6 +236,8 @@ final class Kernel {
                     .redirectErrorStream(true)
                     .redirectOutput(new File(home, "ikernel.log"))
                     .start();
+            BatteryLink.booting();  // ikernel waits for both links' first reports
+            WifiLink.booting();
             synchronized (boot) {
                 boot.launched = android.os.SystemClock.elapsedRealtime();
                 boot.child = process;

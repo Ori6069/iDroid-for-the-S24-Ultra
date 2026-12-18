@@ -7,6 +7,12 @@ final class PhoneDisplay {
     static final String PIXEL_PERFECT = "pixel-perfect";
     static final int AUTO = -1;
     static final int[] WIDTHS = {320, 346, 390, 406, 460, 520};
+    /**
+     * The iPhone 11's screen, 414 x 896 points at 2x: half the pixels of 390 points at 3x, and the
+     * one shape without a Home button that iOS has a status bar for at 2x (any other has no clock).
+     * It is a 19.5:9 screen's shape as it is, so its height does not follow this device's.
+     */
+    static final int LIGHT = 414;
     private final int shortSide, longSide;
     final int points, quality, scale, width, height;
 
@@ -21,7 +27,7 @@ final class PhoneDisplay {
     PhoneDisplay(int requested, int quality, boolean saving, int shortSide, int longSide) {
         this.shortSide = shortSide;
         this.longSide = longSide;
-        int valid = 390;
+        int valid = requested == LIGHT && quality == 2 ? LIGHT : 390;
         for (int w : WIDTHS) if (w == requested) valid = w;
         points = valid;
         this.quality = quality == AUTO || quality == 2 ? quality : 3;
@@ -32,7 +38,7 @@ final class PhoneDisplay {
         // layout on tablets, foldable inner displays and unusually long screens.
         float ratio = shortSide > 0 ? (float) longSide / shortSide : 0;
         if (ratio < 844f / 390 || ratio > 21f / 9) ratio = 844f / 390;
-        height = 2 * Math.round(points * ratio / 2) * scale;
+        height = points == LIGHT ? 896 * scale : 2 * Math.round(points * ratio / 2) * scale;
     }
 
     String spec() { return mode() + "@" + scale; }
@@ -49,6 +55,8 @@ final class PhoneDisplay {
         if (i < 0 && args.contains("--panel")) return null;
         if (i < 0) return standard() ? null : this;
         if (i + 1 < args.size()) {
+            PhoneDisplay light = new PhoneDisplay(LIGHT, 2);
+            if (light.spec().equals(args.get(i + 1))) return light;
             for (int w : WIDTHS) for (int s = 2; s <= 3; s++) {
                 PhoneDisplay candidate = new PhoneDisplay(w, s);
                 if (candidate.spec().equals(args.get(i + 1))) return candidate;

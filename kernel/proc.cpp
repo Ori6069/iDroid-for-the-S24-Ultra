@@ -123,6 +123,8 @@ struct Proc {
   char cwd[512];                  // process-wide virtual guest working directory (inherited)
   uint64_t coalition_id[2];       // resource (0) and jetsam (1) coalition ids (inherited)
   uint64_t start_abstime;         // mach_absolute_time when this process started
+  uint32_t dirty;                 // kDirty* (proc.h); a new process has none
+  int64_t clean_ns;               // steady clock: since when it has been tracked and clean
   uint64_t tcp_rx_bytes, tcp_tx_bytes, tcp_rx_packets, tcp_tx_packets;
   uint64_t udp_rx_bytes, udp_tx_bytes, udp_rx_packets, udp_tx_packets;
 };
@@ -648,7 +650,88 @@ bool should_shed_tier0(long total_kb, long avail_kb, long swap_total_kb, long sw
   return (swap_used_kb * 100 / total_kb) >= 25 || tier0_appex_count > 32;
 }
 
+// Android with much of its memory in ZRAM spends a processor's time making room for each
+// page: an app that opened on a Galaxy S24 Ultra with 315 iOS processes shared the phone
+// with 0.6 s of kswapd. XNU ends the daemons that say they are idle first (the idle-exit
+// band), long before it touches an app; launchd starts each again when it is asked for.
+bool should_shed_idle(long total_kb, long avail_kb, long swap_total_kb, long swap_free_kb) {
+  if (total_kb <= 0) return false;
+  const long pct = avail_kb * 100 / total_kb;
+  if (pct < 12) return true;
+  if (pct >= 35 || swap_free_kb < 0 || swap_total_kb <= swap_free_kb) return false;
+  return (swap_total_kb - swap_free_kb) * 100 / total_kb >= 25;
+}
+
+bool is_idle_exit(uint32_t dirty, int64_t clean_ns, const char* path) {
+  constexpr uint32_t kWanted = kDirtyTracked | kDirtyAllowsIdleExit;
+  if ((dirty & (kWanted | kDirtyIsDirty | kDirtyLaunching)) != kWanted) return false;
+  if (clean_ns < 30000000000LL) return false;
+  if (!path || !*path || is_protected_daemon(path)) return false;
+  const std::string_view p(path);
+  // Apps and extensions have their own rules (is_early_shed_appex).
+  if (p.find(".app/") != std::string_view::npos || p.find(".appex/") != std::string_view::npos) return false;
+  // Clean, yet something on the screen waits on them without asking again: the motion and
+  // orientation source, the widgets' timelines, what plays, the activity scheduler. And what
+  // has to act at a set time, with nobody asking: alarms and notifications. And iDroid's own.
+  static constexpr std::string_view kStay[] = {"locationd", "chronod",      "mediaremoted",       "dasd",
+                                               "assistantd", "mobiletimerd", "usernotificationsd"};
+  const std::string_view base = p.substr(p.rfind('/') + 1);
+  if (base.starts_with("idroid-")) return false;
+  for (std::string_view k : kStay)
+    if (base == k) return false;
+  return true;
+}
+
 namespace {
+
+int64_t steady_ns() {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+// Ends a few of the idle daemons. One that comes back soon was wanted after all, so the same
+// program is not ended again for an hour.
+void shed_idle(int64_t now) {
+  struct Ended {
+    uint64_t hash;
+    int64_t at_ns;
+  };
+  static Ended ended[256];
+  constexpr int64_t kAgainNs = 3600000000000LL;
+  constexpr int kBatch = 4;
+  struct Idle {
+    int32_t pid, host;
+    char path[256];
+  } idle[kBatch];
+  int n = 0;
+  {
+    shm::Hold h(g->lock);
+    for (auto& p : g->procs) {
+      if (n == kBatch) break;
+      if (!p.used || p.exited || p.host_pid <= 0 || p.pid == 1) continue;
+      if (!is_idle_exit(p.dirty, now - p.clean_ns, p.path)) continue;
+      const uint64_t hash = std::hash<std::string_view>{}(p.path) | 1;
+      Ended* slot = nullptr;
+      bool recent = false;
+      for (auto& e : ended) {
+        const bool live = e.hash && now - e.at_ns < kAgainNs;
+        if (live && e.hash == hash) recent = true;
+        if (!live && !slot) slot = &e;
+      }
+      if (recent || !slot) continue;
+      // Under the lock its dirty state cannot change: it is clean as it is ended.
+      if (::kill(p.host_pid, SIGKILL) != 0) continue;
+      *slot = {hash, now};
+      idle[n].pid = p.pid;
+      idle[n].host = p.host_pid;
+      snprintf(idle[n].path, sizeof idle[n].path, "%s", p.path);
+      ++n;
+    }
+  }
+  for (int i = 0; i < n; ++i)
+    logf("ikernel: idle exit: pid %d (%s, host %d)", idle[i].pid, idle[i].path, idle[i].host);
+}
 
 void shed_under_pressure() {
   static std::atomic<int64_t> last_ns{0};
@@ -697,6 +780,7 @@ void shed_under_pressure() {
   }
   const bool shed_tier0 = should_shed_tier0(total_kb, avail_kb, swap_total_kb, swap_free_kb, early_appex);
   g->mem_level = static_cast<int32_t>(shed_tier0 && pct >= 20 ? 20 : pct);
+  if (should_shed_idle(total_kb, avail_kb, swap_total_kb, swap_free_kb)) shed_idle(now);
   if (!shed_tier0) return;
   const bool severe = pct < 6;
 
@@ -1853,6 +1937,46 @@ trap::Sys wait4(trap::Ctx& c, const uint64_t* a) {
     if (a[3]) memset(reinterpret_cast<void*>(a[3]), 0, 144);
     return trap::Sys::ok(static_cast<uint64_t>(out_pid));
   }
+}
+
+int dirty_track(int32_t pid, uint32_t flags) {
+  shm::Hold h(g->lock);
+  Proc* p = by_pid(pid);
+  if (!p || p->exited) return d::ESRCH_;
+  if (!(flags & kDirtyTracked)) return d::EINVAL_;
+  if (!(p->dirty & kDirtyTracked)) p->clean_ns = steady_ns();
+  p->dirty |= flags & (kDirtyTracked | kDirtyAllowsIdleExit | kDirtyLaunching);
+  return 0;
+}
+
+int dirty_set(int32_t pid, bool dirty) {
+  shm::Hold h(g->lock);
+  Proc* p = by_pid(pid);
+  if (!p || p->exited) return d::ESRCH_;
+  if (dirty) {
+    p->dirty |= kDirtyIsDirty;
+  } else {
+    if (p->dirty & kDirtyIsDirty) p->clean_ns = steady_ns();
+    p->dirty &= ~kDirtyIsDirty;
+  }
+  return 0;
+}
+
+int dirty_clear(int32_t pid, uint32_t flags) {
+  shm::Hold h(g->lock);
+  Proc* p = by_pid(pid);
+  if (!p || p->exited) return d::ESRCH_;
+  if (flags & kDirtyLaunching) p->clean_ns = steady_ns();
+  p->dirty &= ~(flags & kDirtyLaunching);
+  return 0;
+}
+
+int dirty_get(int32_t pid, uint32_t* out) {
+  shm::Hold h(g->lock);
+  Proc* p = by_pid(pid);
+  if (!p || p->exited) return d::ESRCH_;
+  *out = p->dirty;
+  return 0;
 }
 
 // The action of XNU's proc_terminate(pid, &sig): it sends the chosen signal and its caller
